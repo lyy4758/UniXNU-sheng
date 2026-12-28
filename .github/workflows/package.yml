@@ -324,6 +324,14 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      - name: isolate dual-boot root partition
+        working-directory: device
+        run: |
+          python3 scripts/prepare-dualboot-root.py
+          OPENSSL_DIR="$(brew --prefix openssl@3)"
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g drivers/ShengUfs/tests/RootLayout.cpp -I"$OPENSSL_DIR/include" -L"$OPENSSL_DIR/lib" -lcrypto -o "$RUNNER_TEMP/dualboot-root-test"
+          "$RUNNER_TEMP/dualboot-root-test"
+
       - name: package
         working-directory: device
         env:
