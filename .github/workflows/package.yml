@@ -210,9 +210,26 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          # Intel runners already include LLVM, CMake, Ninja, OpenSSL and Rust.
+          # Avoid rebuilding the entire LLVM and Rust toolchains from source.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          brew install dtc mtools bison blacktop/tap/ipsw unifdef
+          LLVM_PREFIX=$(brew --prefix llvm@20)
+          test -x "$LLVM_PREFIX/bin/llvm-objcopy"
+          # The pinned board and companion builders resolve brew --prefix llvm.
+          if [ ! -e "$(brew --prefix)/opt/llvm" ]; then
+            ln -s "$LLVM_PREFIX" "$(brew --prefix)/opt/llvm"
+          fi
+          test -x "$(brew --prefix llvm)/bin/llvm-objcopy"
+          LLD_PREFIX="$RUNNER_TEMP/osk-linker"
+          mkdir -p "$LLD_PREFIX/bin"
+          RUST_LLD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/{print $2}')/bin/rust-lld"
+          test -x "$RUST_LLD"
+          for name in ld.lld lld-link ld64.lld; do
+            ln -s "$RUST_LLD" "$LLD_PREFIX/bin/$name"
+          done
+          "$LLD_PREFIX/bin/ld.lld" --version
+          echo "$LLD_PREFIX/bin" >> "$GITHUB_PATH"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
