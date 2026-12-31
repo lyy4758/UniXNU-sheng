@@ -354,49 +354,49 @@ jobs:
       - name: package
         working-directory: device
         env:
+          WORK_DIR: ${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}
           UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
-          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_PAGE_SIZE: "16384"
+          UNIXNU_GPU_BACKEND: native
+          SHENG_RAM_GB: "12"
           UNIXNU_DATA_GIB: ${{ inputs.data_size_gib }}
           GITHUB_TOKEN: ${{ github.token }}
-          INIT_DATA: ${{ inputs.init_data }}
-          OS_PROFILE: ${{ inputs.os }}
-          PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
-          RAM_TARGET: ${{ inputs.ram }}
-          USES_SEED: ${{ steps.refs.outputs.uses_seed }}
         run: |
-          if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
-            export UNIXNU_LAB_PASSWORD="password"
-            echo "::warning::UNIXNU_LAB_PASSWORD is not set; using public default password 'password' for user 'unixnu'. Change it after first login!"
-          fi
-          args=(
-            --os "$OS_PROFILE"
-            --page-size "$PAGE_SIZE"
-            --ram "$RAM_TARGET"
-            --gpu-backend native
-            --unixnu ../UniXNU
-            --uefi ../uefi-sheng
-          )
-          if [ "$USES_SEED" = true ] && [ "$INIT_DATA" = true ]; then
-            args+=(--init-data)
-          fi
-          scripts/package.sh "${args[@]}"
-
-      - uses: actions/cache/save@v4
-        if: always() && steps.refs.outputs.uses_seed == 'true' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
-        with:
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
-            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
+          test "${{ inputs.os }}-${{ inputs.page_size }}-${{ inputs.ram }}-${{ inputs.init_data }}" = macos-16k-12gb-false
+          test -s "$WORK_DIR/runtime/data.dbr"
+          python3 scripts/extract-files.py --device "$PWD"
+          args=(-D "$PWD" --os macos-27 --gpu-backend native --uefi "$GITHUB_WORKSPACE/uefi-sheng")
+          python3 ../UniXNU/unixnu release "${args[@]}" --check
+          python3 ../UniXNU/unixnu build kernel "${args[@]}" --data-ramdisk "$WORK_DIR/runtime/data.dbr"
 
       - name: extract the exact staged kernel
         env:
-          TRIAL_PAYLOAD: ${{ steps.refs.outputs.work_dir }}/payload/payload.img
+          WORK_DIR: ${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}
+          UNIXNU_UEFI: ${{ github.workspace }}/uefi-sheng
+          UNIXNU_XNU_ARCH: arm64e
         run: |
           mkdir trial-kernel
-          for file in kernel.macho kernel.macho.crypto-hmac.json; do
-            mcopy -i "$TRIAL_PAYLOAD" "::/EFI/UniXNU/Payloads/$file" "trial-kernel/$file"
-          done
+          cp "$WORK_DIR/kernel/kernel.macho" trial-kernel/
+          # Reproduce the pinned payload.py panic screen and integrity steps.
+          # The existing device image supplies the unchanged GPU and userland.
+          python3 - <<'PY'
+          import hashlib, os, pathlib, subprocess, tomllib
+          directory = pathlib.Path(os.environ['WORK_DIR'])
+          board = tomllib.loads(pathlib.Path('device/board.toml').read_text())
+          profile = board['os_overrides']['macos-27.3-26C5035r']['payload']
+          spec = {**board['payload'], **profile}
+          assert spec['panic_screen'] and not spec.get('entry_probe_reset_delay')
+          args = ' '.join(spec['kernel_args'])
+          assert 'aks-data-identity=1' in args and 'data-reset=' not in args
+          target = pathlib.Path('trial-kernel/kernel.macho').resolve()
+          tree = directory / 'tree'
+          subprocess.run(['python3', 'scripts/patch-xnu-entry-probe.py', target,
+                          '--panic-screen', '--no-reset'], cwd=tree, check=True)
+          subprocess.run(['python3', 'scripts/seal-source-crypto-kernel.py', target,
+                          '--kernel-args', args], cwd=tree, check=True)
+          for name in ['runtime/data.dbr', 'tree/build/sheng-source-storage/root-policies.bin']:
+              print('Input digest', name, hashlib.sha256((directory / name).read_bytes()).hexdigest())
+          PY
           cd trial-kernel
           python3 - <<'PY'
           import json, hashlib, pathlib
