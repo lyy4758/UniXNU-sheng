@@ -63,7 +63,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -370,11 +370,28 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
 
+      - name: extract the exact staged kernel
+        env:
+          TRIAL_PAYLOAD: ${{ steps.refs.outputs.work_dir }}/payload/payload.img
+        run: |
+          mkdir trial-kernel
+          for file in kernel.macho kernel.macho.crypto-hmac.json; do
+            mcopy -i "$TRIAL_PAYLOAD" "::/EFI/UniXNU/Payloads/$file" "trial-kernel/$file"
+          done
+          cd trial-kernel
+          python3 - <<'PY'
+          import json, hashlib, pathlib
+          data = pathlib.Path('kernel.macho').read_bytes()
+          report = json.loads(pathlib.Path('kernel.macho.crypto-hmac.json').read_text())
+          assert report['kernel_sha256'] == hashlib.sha256(data).hexdigest()
+          assert b'ShengVkbdCtrl' in data and b'vkbd-client' in data
+          print('Trial kernel SHA-256:', report['kernel_sha256'])
+          PY
+
       - name: trial kernel only
         uses: actions/upload-artifact@v4
         with:
           name: images-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}${{ inputs.ram == 'all' && '' || format('-{0}', inputs.ram) }}
           retention-days: 1
           if-no-files-found: error
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
+          path: trial-kernel/

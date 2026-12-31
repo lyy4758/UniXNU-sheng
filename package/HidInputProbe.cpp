@@ -27,6 +27,34 @@ extern "C" IOService *sheng_als_hid_allocate(void) __attribute__((weak_import));
 extern "C" void sheng_vkbd_static_init(void) __asm__("__GLOBAL__sub_I_ShengVkbdDevice.cpp") __attribute__((weak_import));
 extern "C" IOService *sheng_vkbd_allocate(void) __attribute__((weak_import));
 extern "C" IOService *sheng_vkbd_ctrl_allocate(void) __attribute__((weak_import));
+// Accept reports only from the signed keyboard selected when constructing this RAM image.
+// Missing, malformed and non-process callers fail closed.
+extern "C" struct proc *current_proc(void);
+extern "C" int proc_getcdhash(struct proc *, unsigned char *);
+static unsigned char trialDigest[20];
+static bool trialReady;
+static bool sheng_read_trial_identity() {
+    char arg[48] = {};
+    if (!PE_parse_boot_argn("vkbd-client", arg, sizeof(arg)) || arg[0] != 'h' || arg[41]) return false;
+    unsigned nonzero = 0;
+    for (unsigned i = 0; i < 40; ++i) {
+        unsigned c = static_cast<unsigned char>(arg[i+1]);
+        if (c >= '0' && c <= '9') c -= '0';
+        else if (c >= 'a' && c <= 'f') c -= 'a' - 10;
+        else return false;
+        nonzero |= c;
+        trialDigest[i/2] = static_cast<unsigned char>((i & 1u) ? (trialDigest[i/2] | c) : (c << 4));
+    }
+    trialReady = (nonzero != 0);
+    return trialReady;
+}
+extern "C" bool sheng_vkbd_client_allowed(void) {
+    if (!trialReady) return false;
+    struct proc *caller = current_proc();
+    unsigned char actual[20] = {};
+    if (!caller || proc_getcdhash(caller, actual) != 0) return false;
+    return memcmp(actual, trialDigest, sizeof(actual)) == 0;
+}
 #endif
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
@@ -321,7 +349,7 @@ void native_hid_input_probe(void) {
         // Only the explicitly marked temporary macOS boot can opt in.
         unsigned vkbdMode = 0;
         PE_parse_boot_argn("vkbd", &vkbdMode, sizeof(vkbdMode));
-        if (resource && vkbdMode == 1 && native_hid_class_sizes[4] == 208 &&
+        if (resource && vkbdMode == 1 && sheng_read_trial_identity() && native_hid_class_sizes[4] == 208 &&
             &sheng_vkbd_static_init && &sheng_vkbd_allocate && &sheng_vkbd_ctrl_allocate) {
             void *vkHandle = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
             if (vkHandle) {

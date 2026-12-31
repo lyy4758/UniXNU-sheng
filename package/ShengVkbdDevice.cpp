@@ -24,6 +24,8 @@
 #define VKBD_CONST
 #endif
 
+extern "C" bool sheng_vkbd_client_allowed(void);
+
 namespace {
 
 constexpr uint32_t kKindKeyboard = 2;
@@ -299,6 +301,7 @@ public:
         }
         if ((options & 0xff) != 0 && (options & 0xff) != kVKBDFeatureReportID) return kIOReturnUnsupported;
 
+        if (!sheng_vkbd_client_allowed()) return kIOReturnNotPermitted;
         FeaturePacket p = {};
         IOByteCount n = report->getLength();
         if (n == 0) return kIOReturnBadArgument;
@@ -338,7 +341,6 @@ public:
             if (cc) { setProperty("CountryCode", cc); cc->release(); }
         } else {
             if (!setProperty("ShengVkbdCtrl", kOSBooleanTrue)) return false;
-            if (!setProperty("HIDDeviceAccessEntitlement", "org.unixnu.sheng.trial-keyboard")) return false;
         }
 
         if (!IOHIDDevice::start(provider)) return false;
