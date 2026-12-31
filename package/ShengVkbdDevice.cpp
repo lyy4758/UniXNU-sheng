@@ -282,10 +282,8 @@ public:
         uint8_t bytes[12] = {0};
         bytes[0] = kVKBDFeatureReportID;
         bytes[1] = 1;
-        if (gVkbdKeyboard) {
-            bytes[2] = gVkbdKeyboard->curMods;
-            memcpy(&bytes[3], gVkbdKeyboard->curKeys, 6);
-        }
+        // This endpoint only accepts writes. Never expose the current keys
+        // or modifiers to a control client, including during login.
         const IOByteCount len = report->getLength();
         if (len == 11) return report->writeBytes(0, bytes + 1, 11) == 11 ? kIOReturnSuccess : kIOReturnNoSpace;
         if (len < 12) return kIOReturnNoSpace;
