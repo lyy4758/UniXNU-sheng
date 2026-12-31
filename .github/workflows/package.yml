@@ -223,7 +223,9 @@ jobs:
           test -x "$(brew --prefix llvm)/bin/llvm-objcopy"
           LLD_PREFIX="$RUNNER_TEMP/osk-linker"
           mkdir -p "$LLD_PREFIX/bin"
-          RUST_LLD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/^host:/{print $2}')/bin/rust-lld"
+          # Only the UEFI linker uses this pin. NativeMetal retains its own Rust channel.
+          rustup toolchain install 1.87.0 --profile minimal
+          RUST_LLD="$(rustc +1.87.0 --print sysroot)/lib/rustlib/$(rustc +1.87.0 -vV | awk '/^host:/{print $2}')/bin/rust-lld"
           test -x "$RUST_LLD"
           for name in ld.lld lld-link ld64.lld; do
             ln -s "$RUST_LLD" "$LLD_PREFIX/bin/$name"
